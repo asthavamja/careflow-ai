@@ -1,0 +1,280 @@
+{
+  "nodes": [
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "4c096c8f-5013-4cf0-bc2d-cffc83156c08",
+              "leftValue": "={{ String($json.from || '').toLowerCase() }}",
+              "operator": {
+                "type": "string",
+                "operation": "contains"
+              },
+              "rightValue": "YOUR_CONFIGURED_FROM_EMAIL"
+            },
+            {
+              "id": "be69a1d5-9dcd-47d9-a283-e59933649283",
+              "leftValue": "={{ String($json.from || '').toLowerCase() }}",
+              "operator": {
+                "type": "string",
+                "operation": "contains"
+              },
+              "rightValue": "mailer-daemon"
+            },
+            {
+              "id": "e4695670-a7a5-4b0f-994b-0f08d714cf88",
+              "leftValue": "={{ String($json.subject || '').toLowerCase() }}",
+              "operator": {
+                "type": "string",
+                "operation": "contains"
+              },
+              "rightValue": "out of office"
+            },
+            {
+              "id": "f101198c-f067-461f-84ba-6ddcf3809d4b",
+              "leftValue": "={{ String($json.subject || '').toLowerCase() }}",
+              "operator": {
+                "type": "string",
+                "operation": "contains"
+              },
+              "rightValue": "delivery status"
+            }
+          ],
+          "combinator": "or"
+        },
+        "options": {}
+      },
+      "id": "5e28f856-23c6-488c-a1ad-c3ede262d4f7",
+      "name": "Ignore own and automatic mail",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -1088,
+        576
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "e8f7a277-aa56-4515-9d8e-284c30d4a635",
+              "leftValue": "={{ $json.request_tag }}",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "4b42095e-6811-42ff-80d6-c2aebced9f8b",
+      "name": "Is it a reply?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -320,
+        592
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=YOUR_CAREFLOW_API_URL/requests/{{ $json.request_tag }}/more-info",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": false,
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { text: $json.body_clean, from_email: $json.sender_email } }}",
+        "options": {}
+      },
+      "id": "1bc988c4-7d21-4873-8d21-a9c47df73710",
+      "name": "Reply to clarification",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -32,
+        464
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=YOUR_CAREFLOW_API_URL/requests",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": false,
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { channel: 'email', raw_text: $json.raw_text, contact_email: $json.sender_email } }}",
+        "options": {}
+      },
+      "id": "53a1123f-d5db-4ef6-bed2-52f96bce9fd9",
+      "name": "New request",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -32,
+        704
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "c5ade1e8-927a-4587-ae9c-7cf93cf08afc",
+      "name": "Email Trigger (IMAP)1",
+      "type": "n8n-nodes-base.emailReadImap",
+      "typeVersion": 2,
+      "position": [
+        -1360,
+        576
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "f70d127e-2264-4b21-9236-98cfe35de2b8",
+              "name": "sender_email",
+              "value": "={{ String(($json.from && $json.from.value && $json.from.value[0] && $json.from.value[0].address) || (String($json.from || '').match(/<([^>]+)>/) || [])[1] || String($json.from || '')).trim().toLowerCase() }}",
+              "type": "string"
+            },
+            {
+              "id": "ac70192a-e789-4137-9f77-a3813317d661",
+              "name": "request_tag",
+              "value": "={{ (String($json.subject || '').match(/\\[CF-(\\d+)\\]/) || [])[1] || '' }}",
+              "type": "string"
+            },
+            {
+              "id": "15abce8c-c169-49dd-96db-f4e065d5a1d3",
+              "name": "body_clean",
+              "value": "={{ String($json.textPlain || $json.text || '').split(/\\r?\\nOn .{0,200}wrote:/s)[0].split(/\\r?\\n>/)[0].split(/\\r?\\n-- ?\\r?\\n/)[0].trim().slice(0, 1900) }}",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "8a159f40-1787-48f5-aabe-ab959eb72c72",
+      "name": "clean1",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -832,
+        592
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "ab207cc4-872d-48f6-a3e6-043c0982f8cf",
+              "name": "raw_text",
+              "value": "={{ (String($json.subject || '').replace(/\\[CF-\\d+\\]/, '').trim() + '. ' + $json.body_clean).slice(0, 2000) }}",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "d7d17c2a-97be-4ae7-8e20-120ac67f756c",
+      "name": "build1",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -576,
+        592
+      ]
+    }
+  ],
+  "connections": {
+    "Ignore own and automatic mail": {
+      "main": [
+        [],
+        [
+          {
+            "node": "clean1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is it a reply?": {
+      "main": [
+        [
+          {
+            "node": "Reply to clarification",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "New request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email Trigger (IMAP)1": {
+      "main": [
+        [
+          {
+            "node": "Ignore own and automatic mail",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "clean1": {
+      "main": [
+        [
+          {
+            "node": "build1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "build1": {
+      "main": [
+        [
+          {
+            "node": "Is it a reply?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {}
+}

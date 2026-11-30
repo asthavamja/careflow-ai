@@ -1,3 +1,5 @@
+import re
+
 from agents.validation import validate_patient
 from api.db import get_connection
 
@@ -28,11 +30,36 @@ def mask_email(e):
     return name[:1] + "***@" + domain
 
 
+def mask_patient_text(text):
+    if not text:
+        return text
+
+    text = re.sub(
+        r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b",
+        lambda match: mask_email(match.group(0)) or "[email]",
+        text,
+    )
+
+    def mask_phone_match(match):
+        value = match.group(0)
+        digits = "".join(character for character in value if character.isdigit())
+        if not 10 <= len(digits) <= 15:
+            return value
+        return mask_phone(value) or "[phone]"
+
+    return re.sub(
+        r"(?<!\w)\+?[\d][\d .()\-]{7,}\d(?!\w)",
+        mask_phone_match,
+        text,
+    )
+
+
 def get_approval_view(approval_id: int):
     with get_connection() as conn:
         a = conn.execute(
             """select a.id, a.request_id, a.reason_for_review, a.level, a.decision,
-                      a.created_at, r.request_type, r.extracted_data, r.status
+                      a.created_at, a.escalated_at, r.request_type, r.extracted_data,
+                      r.raw_text, r.status
                from careflow.approvals a
                join careflow.patient_requests r on r.id = a.request_id
                where a.id = %s""",
@@ -81,6 +108,7 @@ def get_approval_view(approval_id: int):
         "request_type": a["request_type"],
         "request_status": a["status"],
         "created_at": a["created_at"],
+        "escalated_at": a["escalated_at"],
         "patient_wrote": {
             "name": name or None,
             "date_of_birth": d.get("date_of_birth"),
@@ -88,6 +116,7 @@ def get_approval_view(approval_id: int):
             "email": mask_email(d.get("email")),
             "department": d.get("named_department"),
             "preferred_time": d.get("preferred_date_time"),
+            "message": mask_patient_text(a["raw_text"]),
         },
         "candidates": candidates,
         "allowed_decisions": ALLOWED.get(a["reason_for_review"], DEFAULT_ALLOWED),

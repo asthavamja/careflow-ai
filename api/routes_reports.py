@@ -1,14 +1,15 @@
 import logging
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 
 from agents.reporting import weekly_metrics
+from api.security import require_staff
 
 logger = logging.getLogger("careflow")
 router = APIRouter()
 
 
-@router.get("/reports/weekly")
+@router.get("/reports/weekly", dependencies=[Depends(require_staff)])
 def weekly_report():
     try:
         return weekly_metrics()

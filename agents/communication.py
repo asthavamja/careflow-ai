@@ -125,6 +125,38 @@ def fallback_clarification_question(labels: list[str]) -> str:
     return f"Could you please share your {requested} so we can help?"
 
 
+def registration_guidance_email(
+    first_name: str | None,
+    required_fields: list[str],
+    missing_fields: list[str],
+    *,
+    staff_review: bool = False,
+) -> str:
+    labels = clarification_labels(required_fields)
+    requested_details = "\n".join(
+        f"- {label.capitalize()}"
+        + (" (already received)" if field not in missing_fields else "")
+        for field, label in zip(required_fields, labels)
+    )
+    greeting = first_name or "there"
+    next_step = (
+        "Your request has been sent to the registration team, who will help with the next steps."
+        if staff_review
+        else "Please reply with any details that are still missing so we can continue."
+    )
+    body = (
+        f"Hello {greeting},\n\n"
+        "To start a new patient registration, these details are required:\n"
+        f"{requested_details}\n\n"
+        f"{next_step}\n\n"
+        "After the registration details are processed, we will email the configured "
+        "document checklist and submission instructions if any documents are required. "
+        "We cannot confirm an exact document list until that checklist is available.\n\n"
+        "CareFlow Demo Hospital (simulated)"
+    )
+    return body
+
+
 def write_clarification(missing_fields: list[str], max_attempts: int = 2) -> dict:
     labels = clarification_labels(missing_fields)
     llm = ChatGroq(

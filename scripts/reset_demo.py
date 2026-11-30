@@ -58,6 +58,11 @@ def main():
         return
 
     with get_connection() as conn:
+        conn.execute(
+            """update careflow.patient_requests
+               set reschedule_appointment_id = null
+               where reschedule_appointment_id is not null"""
+        )
         for table in CLEAR_IN_ORDER:
             deleted = conn.execute(f"delete from careflow.{table}").rowcount
             print(f"cleared {table}: {deleted} rows")

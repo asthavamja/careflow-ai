@@ -29,14 +29,28 @@ class MoreInfoIn(BaseModel):
 class RequestOut(BaseModel):
     request_id: int
     status: str
+    access_token: Optional[str] = None
 
 class ReplyIn(BaseModel):
     choice: int = Field(ge=1, le=9)
 
-class DecideIn(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
 
-    reviewer_id: int
+class LoginIn(BaseModel):
+    username: str = Field(min_length=3, max_length=64)
+    password: str = Field(min_length=1, max_length=128)
+
+    @field_validator("username")
+    @classmethod
+    def normalize_username(cls, value):
+        value = value.strip()
+        if not re.fullmatch(r"[A-Za-z0-9._-]{3,64}", value):
+            raise ValueError("username must be 3-64 valid characters")
+        return value
+
+
+class DecideIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
     decision: Literal["same_person", "different_person", "choose_department",
                       "approve_registration",
                       "approve_without_referral", "request_referral",
@@ -46,9 +60,8 @@ class DecideIn(BaseModel):
     reason: Optional[str] = Field(default=None, max_length=500)
 
 class AckIn(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
-    reviewer_id: int
     note: Optional[str] = Field(default=None, max_length=500)
 
 
@@ -81,5 +94,6 @@ class DocumentSubmitIn(BaseModel):
 
 
 class DocumentReviewIn(BaseModel):
-    reviewer_id: int = Field(gt=0)
+    model_config = ConfigDict(extra="forbid")
+
     decision: Literal["accepted", "rejected"]

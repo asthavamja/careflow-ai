@@ -12,8 +12,8 @@ from langgraph.types import interrupt
 from agents.routing import PROMPT_VERSION as ROUTING_VERSION
 from agents.routing import run_routing
 from agents.intake import PROMPT_VERSION, run_intake
-from agents.intake_checks import compute_missing, finalize_intake
-from agents.communication import write_clarification
+from agents.intake_checks import REQUIRED, compute_missing, finalize_intake
+from agents.communication import registration_guidance_email, write_clarification
 from agents.registration import register_new_patient
 from agents.state import CareFlowState
 from agents.trail import (
@@ -30,6 +30,8 @@ from agents.trail import save_offers
 from agents.alerts import send_urgent_alert
 from api.config import settings
 from api.db import get_connection
+
+MAX_CLARIFICATION_ROUNDS = 1
 
 
 def intake_node(state: CareFlowState):
@@ -107,6 +109,52 @@ def _unclear_request_approval(request_id: int, note: str) -> dict:
     }
 
 
+def _send_registration_guidance(
+    request_id: int,
+    req: dict,
+    email: str,
+    first_name: str,
+    missing_fields: list[str],
+    *,
+    staff_review: bool,
+) -> None:
+    body = registration_guidance_email(
+        first_name,
+        REQUIRED["new_registration"],
+        missing_fields,
+        staff_review=staff_review,
+    )
+    sent = False
+    error = None
+    try:
+        result = send_via_n8n(
+            request_id=request_id,
+            patient_id=req["patient_id"],
+            key=(
+                f"request-{request_id}-registration-guidance-after-clarification"
+                if staff_review
+                else f"request-{request_id}-clarification-1"
+            ),
+            kind="patient_clarification",
+            to_email=email,
+            subject=f"[CF-{request_id}] New patient registration information",
+            body=body,
+            template="patient_clarification_v1",
+        )
+        sent = result["status"] in ("sent", "already_sent")
+        error = result.get("error")
+    except Exception as exc:
+        error = type(exc).__name__
+    log_step(
+        request_id, "communication_agent", "tool",
+        "success" if sent else "failed",
+        input_summary="verified new-registration requirements",
+        output={"message_sent": sent, "staff_review_created": staff_review},
+        prompt_version="registration_guidance_v1",
+        error_message=error,
+    )
+
+
 def ask_patient_node(state: CareFlowState):
     request_id = state["request_id"]
     with get_connection() as conn:
@@ -118,29 +166,50 @@ def ask_patient_node(state: CareFlowState):
     if req is None:
         raise ValueError("Request not found")
 
-    if req["clarification_count"] >= 1:
-        return _unclear_request_approval(
-            request_id, "Request remained unclear after one patient clarification",
-        )
-
     details = req["extracted_data"] or {}
     email = req["contact_email"] or details.get("email")
+    missing_fields = state.get("missing_fields") or []
+    if not missing_fields and state.get("request_type") == "unclear":
+        missing_fields = ["request_type"]
+    first_name = details.get("first_name") or "there"
+
+    if req["clarification_count"] >= MAX_CLARIFICATION_ROUNDS:
+        if state.get("request_type") == "new_registration" and email:
+            _send_registration_guidance(
+                request_id, req, email, first_name, missing_fields,
+                staff_review=True,
+            )
+        return _unclear_request_approval(
+            request_id, "Request remained incomplete after patient clarification",
+        )
+
     if not email:
         return _unclear_request_approval(
             request_id, "No contact email is available for clarification",
         )
 
-    missing_fields = state.get("missing_fields") or []
-    if not missing_fields and state.get("request_type") == "unclear":
-        missing_fields = ["request_type"]
-    drafted = write_clarification(missing_fields)
-    first_name = details.get("first_name") or "there"
-    body = (
-        f"Hello {first_name},\n\n"
-        f"{drafted['question']}\n\n"
-        "Please share the requested information with the CareFlow registration team.\n\n"
-        "CareFlow Demo Hospital (simulated)"
-    )
+    if state.get("request_type") == "new_registration":
+        body = registration_guidance_email(
+            first_name, REQUIRED["new_registration"], missing_fields,
+        )
+        drafted = {
+            "fallback_used": False,
+            "input_tokens": None,
+            "output_tokens": None,
+            "latency_ms": None,
+            "attempts": None,
+            "error": None,
+        }
+        prompt_version = "registration_guidance_v1"
+    else:
+        drafted = write_clarification(missing_fields)
+        body = (
+            f"Hello {first_name},\n\n"
+            f"{drafted['question']}\n\n"
+            "Please share the requested information with the CareFlow registration team.\n\n"
+            "CareFlow Demo Hospital (simulated)"
+        )
+        prompt_version = "communication_clarification_v1"
 
     sent = False
     error = None
@@ -148,10 +217,10 @@ def ask_patient_node(state: CareFlowState):
         result = send_via_n8n(
             request_id=request_id,
             patient_id=req["patient_id"],
-            key=f"request-{request_id}-clarification-1",
+            key=f"request-{request_id}-clarification-{req['clarification_count'] + 1}",
             kind="patient_clarification",
             to_email=email,
-            subject="A quick question about your request",
+            subject=f"[CF-{request_id}] A quick question about your request",
             body=body,
             template="patient_clarification_v1",
         )
@@ -169,14 +238,18 @@ def ask_patient_node(state: CareFlowState):
         )
     log_step(
         request_id, "communication_agent", "tool", "success" if sent else "failed",
-        input_summary="clarification fields only",
+        input_summary=(
+            "registration guidance and required fields"
+            if prompt_version == "registration_guidance_v1"
+            else "clarification fields only"
+        ),
         output={
             "missing_fields": missing_fields,
             "fallback_used": drafted["fallback_used"],
             "message_sent": sent,
         },
-        model=settings.groq_model,
-        prompt_version="communication_clarification_v1",
+        model=settings.groq_model if prompt_version == "communication_clarification_v1" else None,
+        prompt_version=prompt_version,
         input_tokens=drafted["input_tokens"],
         output_tokens=drafted["output_tokens"],
         latency_ms=drafted["latency_ms"],
