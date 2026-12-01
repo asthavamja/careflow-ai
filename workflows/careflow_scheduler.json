@@ -22,7 +22,7 @@
     },
     {
       "parameters": {
-        "url": "YOUR_CAREFLOW_PUBLIC_URL/automation/ping",
+        "url": "YOUR_CAREFLOW_PUBLIC_URL/automation/tick",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "options": {}

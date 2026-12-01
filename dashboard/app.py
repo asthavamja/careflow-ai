@@ -674,6 +674,7 @@ def _render_urgent(user):
                 result = _write(
                     "POST",
                     f"/requests/{row['request_id']}/acknowledge",
+                    payload={},
                 )
                 if result is not None:
                     st.success("Urgent request acknowledged and closed.")

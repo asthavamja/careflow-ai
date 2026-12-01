@@ -169,7 +169,7 @@
             {
               "id": "15abce8c-c169-49dd-96db-f4e065d5a1d3",
               "name": "body_clean",
-              "value": "={{ String($json.textPlain || $json.text || '').split(/\\r?\\nOn .{0,200}wrote:/s)[0].split(/\\r?\\n>/)[0].split(/\\r?\\n-- ?\\r?\\n/)[0].trim().slice(0, 1900) }}",
+              "value": "={{ (() => { const lines = String($json.textPlain || $json.text || '').replace(/\\r/g, '').split('\\n'); const marker = lines.findIndex(line => /^On .{0,200}wrote:/i.test(line.trim())); let replyLines; if (marker >= 0) { const before = lines.slice(0, marker).join('\\n').trim(); replyLines = before ? [before] : lines.slice(marker + 1).filter(line => !line.trim().startsWith('>')); } else { replyLines = lines.filter(line => !line.trim().startsWith('>')); } return replyLines.join('\\n').split(/\\n-- ?\\n/)[0].trim().slice(0, 1900); })() }}",
               "type": "string"
             }
           ]

@@ -77,6 +77,64 @@ class DashboardDocumentUITests(unittest.TestCase):
 
         self.assertFalse(app.exception)
 
+    def test_allowed_staff_can_acknowledge_urgent_request(self):
+        urgent_request = {
+            "request_id": 987324,
+            "request_type": "unclear",
+            "urgent_reason": "Chest pain mentioned.",
+            "created_at": "2026-11-25T10:00:00+00:00",
+            "re_alert_count": 1,
+        }
+        calls = []
+
+        def fake_request(method, path, **kwargs):
+            calls.append((method, path, kwargs))
+            if path == "/auth/login":
+                return {
+                    "access_token": "test-staff-token",
+                    "user": {
+                        "id": 5,
+                        "name": "Dr. Meera Shah",
+                        "role": "clinical_staff",
+                    },
+                }
+            if path == "/auth/me":
+                return {
+                    "id": 5,
+                    "name": "Dr. Meera Shah",
+                    "role": "clinical_staff",
+                }
+            if path == "/staff/summary":
+                return {
+                    "pending_approvals": 0,
+                    "unacknowledged_urgent": 1,
+                    "failed_sends_24h": 0,
+                    "waiting_patient": 0,
+                    "needs_attention": [],
+                }
+            if path == "/staff/urgent":
+                return [urgent_request]
+            if method == "POST" and path == "/requests/987324/acknowledge":
+                return {"status": "acknowledged", "request_id": 987324}
+            return {}
+
+        app_path = Path(__file__).resolve().parents[1] / "dashboard" / "app.py"
+        with patch("common.api_client.request", side_effect=fake_request):
+            app = AppTest.from_file(str(app_path), default_timeout=30).run()
+            self._login(app)
+            app.radio[0].set_value("Urgent").run()
+            next(
+                button for button in app.button if button.label == "Acknowledge"
+            ).click().run()
+
+        self.assertFalse(app.exception)
+        acknowledge_call = next(
+            call for call in calls
+            if call[0] == "POST" and call[1] == "/requests/987324/acknowledge"
+        )
+        self.assertEqual(acknowledge_call[2]["staff_token"], "test-staff-token")
+        self.assertEqual(acknowledge_call[2]["payload"], {})
+
     def test_allowed_staff_can_submit_confirmed_document_review(self):
         document = {
             "document_id": 987123,
