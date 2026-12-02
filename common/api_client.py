@@ -56,6 +56,8 @@ def request(
     *,
     params: dict | None = None,
     payload: dict | None = None,
+    data: dict | None = None,
+    files: dict | None = None,
     patient_token: str | None = None,
     staff_token: str | None = None,
 ):
@@ -70,6 +72,8 @@ def request(
         headers["X-Patient-Token"] = patient_token
     if staff_token:
         headers["Authorization"] = f"Bearer {staff_token}"
+    if files is not None and payload is not None:
+        raise ValueError("Multipart requests cannot also include a JSON payload")
 
     try:
         response = httpx.request(
@@ -77,7 +81,9 @@ def request(
             f"{API_URL}{path}",
             headers=headers,
             params=params,
-            json=payload,
+            json=payload if files is None else None,
+            data=data,
+            files=files,
             timeout=TIMEOUT,
         )
     except httpx.TimeoutException as exc:
@@ -100,3 +106,33 @@ def request(
             response.status_code,
             "CareFlow returned an unreadable response. Please try again.",
         ) from exc
+
+
+def download_file(path: str, *, staff_token: str) -> bytes:
+    if not API_SECRET:
+        raise APIClientError(
+            None,
+            "The CareFlow API secret is not configured on the server.",
+        )
+
+    try:
+        response = httpx.get(
+            f"{API_URL}{path}",
+            headers={
+                "X-Webhook-Secret": API_SECRET,
+                "Authorization": f"Bearer {staff_token}",
+            },
+            timeout=TIMEOUT,
+        )
+    except httpx.TimeoutException as exc:
+        raise APIClientError(
+            None, "CareFlow took too long to respond. Please try again."
+        ) from exc
+    except httpx.RequestError as exc:
+        raise APIClientError(
+            None, "Could not connect to CareFlow. Check that the API is running."
+        ) from exc
+
+    if response.is_error:
+        raise APIClientError(response.status_code, _error_message(response))
+    return response.content

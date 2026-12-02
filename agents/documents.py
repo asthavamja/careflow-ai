@@ -184,8 +184,10 @@ def start_document_followup(request_id: int) -> dict:
         f"Hello {first_name},\n\n"
         "Welcome to CareFlow. To complete your registration, please provide these required documents:\n"
         f"{required_names}\n\n"
-        "Please use the submission instructions provided by the registration team. "
-        "A staff member will review each document before it is accepted."
+        "Open the CareFlow Patient Portal and look up your request using the request "
+        "number and private access token provided when you submitted it. Upload each "
+        "document in the Registration documents section. A staff member will review "
+        "each submission before it is accepted."
     )
     if optional_names:
         body += f"\n\nOptional documents:\n{optional_names}"
@@ -223,8 +225,17 @@ def start_document_followup(request_id: int) -> dict:
     }
 
 
-def record_document_submission(request_id: int, requirement_id: int) -> dict:
-    """Record a simulated submission for staff review; no file is stored."""
+def record_document_submission(
+    request_id: int,
+    requirement_id: int,
+    *,
+    storage_key: str,
+    original_filename: str,
+    mime_type: str,
+    file_size: int,
+    sha256: str,
+) -> dict:
+    """Record an uploaded registration document for staff review."""
     with get_connection() as conn:
         req = _request(conn, request_id, lock=True)
         if req["status"] != "waiting_patient":
@@ -251,10 +262,21 @@ def record_document_submission(request_id: int, requirement_id: int) -> dict:
 
         row = conn.execute(
             """insert into careflow.patient_documents
-                   (request_id, patient_id, requirement_id, status)
-               values (%s, %s, %s, 'submitted')
-               returning id, request_id, requirement_id, status, created_at""",
-            (request_id, req["patient_id"], requirement_id),
+                   (request_id, patient_id, requirement_id, status, storage_key,
+                    original_filename, mime_type, file_size, sha256)
+               values (%s, %s, %s, 'submitted', %s, %s, %s, %s, %s)
+               returning id, request_id, requirement_id, status, original_filename,
+                         mime_type, file_size, created_at""",
+            (
+                request_id,
+                req["patient_id"],
+                requirement_id,
+                storage_key,
+                original_filename,
+                mime_type,
+                file_size,
+                sha256,
+            ),
         ).fetchone()
         _event(
             conn, request_id, req["status"], req["status"],
@@ -265,6 +287,20 @@ def record_document_submission(request_id: int, requirement_id: int) -> dict:
         if not _required_to_submit(checklist):
             _cancel_followups(conn, request_id)
 
+    return row
+
+
+def get_document_file_metadata(document_id: int) -> dict:
+    with get_connection() as conn:
+        row = conn.execute(
+            """select storage_key, original_filename, mime_type
+               from careflow.patient_documents
+               where id = %s and status = 'submitted'
+                 and storage_key is not null""",
+            (document_id,),
+        ).fetchone()
+    if row is None:
+        raise ValueError("Document file not found")
     return row
 
 
@@ -351,8 +387,9 @@ def send_document_reminder(request_id: int, attempt: int) -> dict:
         f"Hello {context['first_name']},\n\n"
         "We are still waiting for these required registration documents:\n"
         f"{names}\n\n"
-        "Please use the submission instructions provided by the registration team. "
-        "Submitted documents are reviewed by staff before acceptance.\n\n"
+        "Open the CareFlow Patient Portal and look up your request using your request "
+        "number and private access token. Upload each document in the Registration "
+        "documents section. Staff review submissions before acceptance.\n\n"
         "CareFlow Demo Hospital (simulated)"
     )
     return send_via_n8n(

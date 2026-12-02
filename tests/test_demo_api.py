@@ -100,6 +100,16 @@ class DemoAPITests(unittest.TestCase):
         self.assertIn("waiting for hospital staff review", message)
         self.assertNotIn("reply below", message)
 
+    def test_registration_document_request_shows_document_instructions(self):
+        message = _patient_message(
+            "waiting_patient",
+            [],
+            None,
+            "Waiting for required registration documents",
+        )
+
+        self.assertIn("required registration documents", message)
+
     def test_create_request_hashes_token_and_queues_processing_once(self):
         connection = _Connection([
             _Result(row={"id": 41, "status": "received"}),
@@ -197,13 +207,34 @@ class DemoAPITests(unittest.TestCase):
                     patient_token="patient-token",
                 )
             )
+            self.assertIsNone(
+                require_secret(
+                    _request("GET", "/requests/41/documents"),
+                    key=None,
+                    patient_token="patient-token",
+                )
+            )
+            self.assertIsNone(
+                require_secret(
+                    _request("POST", "/requests/41/documents"),
+                    key=None,
+                    patient_token="patient-token",
+                )
+            )
             with self.assertRaises(HTTPException) as error:
                 require_secret(
                     _request("GET", "/staff/summary"),
                     key=None,
                     patient_token="patient-token",
                 )
+            with self.assertRaises(HTTPException) as file_error:
+                require_secret(
+                    _request("GET", "/documents/12/file"),
+                    key=None,
+                    patient_token="patient-token",
+                )
         self.assertEqual(error.exception.status_code, 401)
+        self.assertEqual(file_error.exception.status_code, 401)
 
     def test_staff_request_filters_and_masks_contacts(self):
         row = {

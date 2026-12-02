@@ -10,5 +10,6 @@ __pycache__/
 
 # Data and local files
 data/synthea/
+data/documents/
 *.log
 .DS_Store

@@ -51,6 +51,15 @@ def load_departments():
     return request("GET", "/departments")
 
 
+@st.cache_data(ttl=5, show_spinner=False)
+def load_document_checklist(request_id: int, token: str):
+    return request(
+        "GET",
+        f"/requests/{request_id}/documents",
+        patient_token=token,
+    )
+
+
 def _show_error(error: APIClientError):
     st.error(error.message)
 
@@ -130,6 +139,66 @@ def _show_status(data):
 def _refresh_request():
     st.cache_data.clear()
     st.rerun()
+
+
+def _render_document_checklist(data):
+    st.markdown("### Registration documents")
+    st.caption(
+        "Demo only: use synthetic, non-sensitive files. Upload PDF, JPG, or PNG "
+        "files, up to 10 MB each."
+    )
+    try:
+        result = load_document_checklist(
+            data["request_id"],
+            st.session_state["active_patient_token"],
+        )
+    except APIClientError as exc:
+        _show_error(exc)
+        return
+
+    documents = result.get("documents", [])
+    if not documents:
+        st.info("No document requirements are configured.")
+        return
+
+    for document in documents:
+        status = document["status"] or "not_submitted"
+        requirement_type = "Required" if document["is_mandatory"] else "Optional"
+        st.markdown(f"**{document['document_name']}** - {requirement_type}")
+        st.caption(f"Status: {status.replace('_', ' ').title()}")
+
+        can_submit = status not in ("submitted", "accepted")
+        if not can_submit:
+            continue
+        uploaded_file = st.file_uploader(
+            "Choose a PDF, JPG, or PNG file",
+            type=["pdf", "jpg", "jpeg", "png"],
+            key=f"patient-document-file-{document['requirement_id']}",
+        )
+        if st.button(
+            "Upload and submit",
+            key=f"patient-document-{document['requirement_id']}",
+            disabled=uploaded_file is None,
+        ):
+            try:
+                request(
+                    "POST",
+                    f"/requests/{data['request_id']}/documents",
+                    data={"requirement_id": str(document["requirement_id"])},
+                    files={
+                        "file": (
+                            uploaded_file.name,
+                            uploaded_file.getvalue(),
+                            uploaded_file.type or "application/octet-stream",
+                        )
+                    },
+                    patient_token=st.session_state["active_patient_token"],
+                )
+            except APIClientError as exc:
+                _show_error(exc)
+            else:
+                st.success("Your document submission was recorded for staff review.")
+                _refresh_request()
 
 
 def _render_new_request():
@@ -240,6 +309,8 @@ def _render_my_request():
                 else:
                     st.success("Your reply was sent.")
                     _refresh_request()
+        elif "document" in data["message"].casefold():
+            _render_document_checklist(data)
 
 
 def _render_cancel_reschedule():

@@ -3,11 +3,22 @@ import hmac
 import logging
 import re
 import secrets
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, BackgroundTasks, Body, Depends, Header, HTTPException, Request
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Body,
+    Depends,
+    File,
+    Form,
+    Header,
+    HTTPException,
+    Request,
+    UploadFile,
+)
 from agents.booking import BookingError, book_choice
 from agents.confirm import run_confirmation
 from api.schemas import ReplyIn
@@ -25,12 +36,19 @@ from agents.waitlist import (
 )
 from api.schemas import WaitlistAcceptIn, WaitlistJoinIn
 from agents.documents import (
+    get_document_file_metadata,
     get_document_checklist,
     record_document_submission,
     review_document_submission,
 )
+from api.document_storage import (
+    DocumentUploadError,
+    remove_stored_document,
+    resolve_document_path,
+    store_document_upload,
+)
 from agents.graph import MAX_CLARIFICATION_ROUNDS, run_request
-from api.schemas import DocumentReviewIn, DocumentSubmitIn, MoreInfoIn
+from api.schemas import DocumentReviewIn, MoreInfoIn
 from api.security import require_staff, valid_secret
 
 logger = logging.getLogger("careflow")
@@ -117,6 +135,8 @@ def _patient_message(
             return "No appointment slots are available. You can join the waitlist below."
         if last_waiting_note == "More information needed":
             return "The hospital needs one more detail. You can reply below."
+        if last_waiting_note and "required registration documents" in last_waiting_note.casefold():
+            return "The hospital is waiting for required registration documents."
         if last_waiting_note and (
             "submitted for staff review" in last_waiting_note.casefold()
             or "waiting for staff review" in last_waiting_note.casefold()
@@ -323,7 +343,12 @@ def provide_more_info(
 
 
 @router.get("/requests/{request_id}/documents")
-def document_checklist(request_id: int):
+def document_checklist(
+    request_id: int,
+    request: Request,
+    patient_token: str | None = Header(default=None, alias="X-Patient-Token"),
+):
+    _authorize_patient_action(request_id, request, patient_token)
     try:
         return {"request_id": request_id, "documents": get_document_checklist(request_id)}
     except ValueError as exc:
@@ -332,16 +357,69 @@ def document_checklist(request_id: int):
 
 
 @router.post("/requests/{request_id}/documents")
-def submit_registration_document(request_id: int, body: DocumentSubmitIn):
+async def submit_registration_document(
+    request_id: int,
+    request: Request,
+    requirement_id: int = Form(gt=0),
+    file: UploadFile = File(...),
+    patient_token: str | None = Header(default=None, alias="X-Patient-Token"),
+):
+    stored = None
     try:
-        document = record_document_submission(request_id, body.requirement_id)
+        _authorize_patient_action(request_id, request, patient_token)
+        stored = await store_document_upload(file, request_id)
+        document = record_document_submission(
+            request_id,
+            requirement_id,
+            **stored,
+        )
         return {"status": "submitted", "document": document}
+    except DocumentUploadError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc))
     except ValueError as exc:
+        if stored is not None:
+            try:
+                remove_stored_document(stored["storage_key"])
+            except OSError:
+                logger.exception("Could not remove unrecorded document upload")
         code = 404 if str(exc) == "Request not found" else 409
         raise HTTPException(status_code=code, detail=str(exc))
     except Exception as exc:
+        if stored is not None:
+            try:
+                remove_stored_document(stored["storage_key"])
+            except OSError:
+                logger.exception("Could not remove unrecorded document upload")
         logger.error("Could not record document submission: %s", type(exc).__name__)
         raise HTTPException(status_code=503, detail="Could not record the document submission")
+    finally:
+        await file.close()
+
+
+@router.get("/documents/{document_id}/file")
+def download_document_file(
+    document_id: int,
+    staff: dict = Depends(require_staff),
+):
+    if staff["role"] not in DOCUMENT_REVIEW_ROLES:
+        raise HTTPException(status_code=403, detail="This role cannot review documents")
+    try:
+        metadata = get_document_file_metadata(document_id)
+        path = resolve_document_path(metadata["storage_key"])
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except OSError as exc:
+        logger.error("Could not resolve document file: %s", type(exc).__name__)
+        raise HTTPException(status_code=503, detail="Could not access the document file")
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Document file not found")
+    return FileResponse(
+        path,
+        media_type=metadata["mime_type"],
+        filename=metadata["original_filename"],
+        content_disposition_type="attachment",
+        headers={"X-Content-Type-Options": "nosniff"},
+    )
 
 
 @router.post("/documents/{document_id}/review")

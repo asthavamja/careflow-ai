@@ -3,7 +3,7 @@ from datetime import date, datetime, timedelta, timezone
 import pandas as pd
 import streamlit as st
 
-from common.api_client import APIClientError, request
+from common.api_client import APIClientError, download_file, request
 
 st.set_page_config(page_title="CareFlow Staff", page_icon="🏥", layout="wide")
 
@@ -203,6 +203,7 @@ def _read(path, params=None):
         if exc.status_code == 401:
             st.session_state.pop("staff_access_token", None)
             st.session_state.pop("staff_user", None)
+            st.session_state.pop("document_preview", None)
         st.error(exc.message)
         return None
 
@@ -223,6 +224,7 @@ def _write(method, path, payload=None):
         if exc.status_code == 401:
             st.session_state.pop("staff_access_token", None)
             st.session_state.pop("staff_user", None)
+            st.session_state.pop("document_preview", None)
         st.error(exc.message)
         return None
 
@@ -250,6 +252,7 @@ def _render_login():
 
     st.session_state["staff_access_token"] = result["access_token"]
     st.session_state["staff_user"] = result["user"]
+    st.session_state.pop("document_preview", None)
     st.cache_data.clear()
     st.rerun()
 
@@ -263,6 +266,7 @@ def _logout():
             st.error(exc.message)
     st.session_state.pop("staff_access_token", None)
     st.session_state.pop("staff_user", None)
+    st.session_state.pop("document_preview", None)
     st.cache_data.clear()
     st.rerun()
 
@@ -277,6 +281,7 @@ def _load_staff_session():
         if exc.status_code == 401:
             st.session_state.pop("staff_access_token", None)
             st.session_state.pop("staff_user", None)
+            st.session_state.pop("document_preview", None)
             st.cache_data.clear()
         else:
             st.error(exc.message)
@@ -686,7 +691,7 @@ def _render_documents(user):
     _header(
         "Registration",
         "Document review",
-        "Review submitted registration documents. Demo submissions record a status only; no file is stored.",
+        "Review uploaded registration documents. This local demo should use synthetic files only.",
     )
     rows = _read("/staff/document-submissions")
     if rows is None:
@@ -708,7 +713,48 @@ def _render_documents(user):
                 f"Submitted {_age(row['submitted_at'])} ago · "
                 f"{'Required' if row['is_mandatory'] else 'Optional'} document"
             )
-            st.info("This demo submission does not contain an uploaded image or file.")
+            if row.get("file_available"):
+                st.caption(
+                    f"{row['original_filename']} · {row['file_size']:,} bytes"
+                )
+                if st.button(
+                    "View document",
+                    key=f"view-document-{row['document_id']}",
+                    disabled=not can_review,
+                ):
+                    token = st.session_state.get("staff_access_token")
+                    if not token:
+                        st.error("Sign in again before opening this document.")
+                        continue
+                    try:
+                        content = download_file(
+                            f"/documents/{row['document_id']}/file",
+                            staff_token=token,
+                        )
+                    except APIClientError as exc:
+                        st.error(exc.message)
+                        if exc.status_code == 401:
+                            st.session_state.pop("staff_access_token", None)
+                            st.session_state.pop("staff_user", None)
+                            st.session_state.pop("document_preview", None)
+                    else:
+                        st.session_state["document_preview"] = {
+                            "document_id": row["document_id"],
+                            "content": content,
+                        }
+                preview = st.session_state.get("document_preview")
+                if preview and preview["document_id"] == row["document_id"]:
+                    if row["mime_type"].startswith("image/"):
+                        st.image(preview["content"], caption=row["original_filename"])
+                    st.download_button(
+                        "Download document",
+                        data=preview["content"],
+                        file_name=row["original_filename"],
+                        mime=row["mime_type"],
+                        key=f"download-document-{row['document_id']}",
+                    )
+            else:
+                st.info("This older demo submission has no file attached.")
             decision = st.selectbox(
                 "Review decision",
                 ["accepted", "rejected"],

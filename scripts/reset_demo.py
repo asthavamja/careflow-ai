@@ -1,6 +1,7 @@
 from psycopg.types.json import Jsonb
 
 from api.db import get_connection
+from api.document_storage import remove_stored_document
 
 DEFAULT_SETTINGS = {
     "slot_hold_hours": 24,
@@ -57,7 +58,15 @@ def main():
         print("Cancelled. Nothing was changed.")
         return
 
+    storage_keys = []
     with get_connection() as conn:
+        storage_keys = [
+            row["storage_key"]
+            for row in conn.execute(
+                """select storage_key from careflow.patient_documents
+                   where storage_key is not null"""
+            ).fetchall()
+        ]
         conn.execute(
             """update careflow.patient_requests
                set reschedule_appointment_id = null
@@ -86,6 +95,10 @@ def main():
         added = conn.execute(NEW_SLOTS).rowcount
         print(f"new slots added: {added}")
 
+    for storage_key in storage_keys:
+        remove_stored_document(storage_key)
+    if storage_keys:
+        print(f"removed uploaded demo documents: {len(storage_keys)}")
     print("Done. Patients, doctors, departments, staff and rules were kept.")
 
 

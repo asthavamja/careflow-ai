@@ -10,7 +10,9 @@ from api.config import settings
 _key_header = APIKeyHeader(name="X-Webhook-Secret", auto_error=False)
 _PATIENT_TOKEN_ROUTES = {
     ("GET", re.compile(r"^/requests/\d+$")),
+    ("GET", re.compile(r"^/requests/\d+/documents$")),
     ("POST", re.compile(r"^/requests/\d+/(?:reply|more-info)$")),
+    ("POST", re.compile(r"^/requests/\d+/documents$")),
 }
 _STAFF_ONLY_PATHS = (
     re.compile(r"^/staff-users$"),
@@ -18,6 +20,7 @@ _STAFF_ONLY_PATHS = (
     re.compile(r"^/approvals(?:/.*)?$"),
     re.compile(r"^/dashboard(?:/.*)?$"),
     re.compile(r"^/reports/weekly$"),
+    re.compile(r"^/documents/\d+/file$"),
     re.compile(r"^/documents/\d+/review$"),
     re.compile(r"^/requests/\d+/acknowledge$"),
     re.compile(r"^/auth/(?:logout|me)$"),

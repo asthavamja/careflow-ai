@@ -259,7 +259,9 @@ def staff_document_submissions(
         rows = conn.execute(
             """select d.id as document_id, d.request_id, d.requirement_id,
                       r.document_name, r.is_mandatory,
-                      d.status, d.created_at as submitted_at
+                      d.status, d.created_at as submitted_at,
+                      d.original_filename, d.mime_type, d.file_size,
+                      (d.storage_key is not null) as file_available
                from careflow.patient_documents d
                join careflow.document_requirements r on r.id = d.requirement_id
                join careflow.patient_requests req on req.id = d.request_id

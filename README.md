@@ -21,7 +21,8 @@ CareFlow:
 6. Sends notifications through n8n and records request activity.
 
 Staff use the dashboard to review requests, make approval decisions, review
-simulated documents, acknowledge urgent alerts, and view monitoring and reports.
+uploaded registration documents, acknowledge urgent alerts, and view monitoring
+and reports.
 
 The model assists with language understanding and wording. Application code
 owns exact validation, date resolution, identity checks, appointment codes,
@@ -49,8 +50,9 @@ slot booking, and other database changes.
 - A department must not be inferred from symptoms.
 - Unclear identity or risky requests go to staff review.
 - Staff-only endpoints require an authenticated staff session.
-- Document submissions are simulated status records; no document files are
-  uploaded or stored.
+- Document uploads are for synthetic demo files only. Files are stored locally
+  under `~/.careflow/documents` by default, outside the repository. They are not
+  encrypted or malware-scanned by this demo.
 - LangSmith tracing is disabled by default because workflow state may contain
   patient text.
 - Do not expose the demo publicly or connect it to real patient records without
@@ -72,7 +74,17 @@ The application uses:
 - LLM: `GROQ_API_KEY`, optional `GROQ_MODEL`
 - n8n: `N8N_SHARED_SECRET`, `N8N_WEBHOOK_URL`
 - Streamlit: optional `CAREFLOW_API_URL`
+- Document storage: optional `CAREFLOW_DOCUMENT_STORAGE` (defaults to
+  `~/.careflow/documents`)
 - LangSmith: `LANGSMITH_TRACING=false` by default
+
+Before starting the API, apply
+`scripts/migrations/20261202_document_file_metadata.sql` once to the configured
+PostgreSQL database (for example, using the Supabase SQL Editor).
+
+The upload endpoint accepts PDF, JPG/JPEG, and PNG files up to 10 MB. The
+dashboard supports image preview and file download. Use synthetic test documents
+only; ngrok makes your local services reachable from outside your computer.
 
 ## Run locally
 
